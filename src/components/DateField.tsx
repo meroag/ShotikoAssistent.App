@@ -2,13 +2,17 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import React, {useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 
-import {formatDateInput} from '../labels';
+import {formatDateInput, formatDateTimeInput} from '../labels';
 import {colors, radius, spacing, typography} from '../theme';
 import {FieldLabel} from './ui';
 
 /**
  * Date input backed by the platform picker. When `clearable` is set the field
  * can be emptied again, which the list filter needs and the form does not.
+ *
+ * With `withTime` the field also carries a time: the platform picker only
+ * shows one mode at a time on Android, so the date step hands over to a time
+ * step and the two are combined before `onChange` fires.
  */
 export function DateField({
   label,
@@ -17,6 +21,7 @@ export function DateField({
   onChange,
   placeholder = 'აირჩიეთ თარიღი',
   clearable,
+  withTime,
   error,
 }: {
   label?: string;
@@ -25,9 +30,13 @@ export function DateField({
   onChange: (value: Date | null) => void;
   placeholder?: string;
   clearable?: boolean;
+  withTime?: boolean;
   error?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState<'closed' | 'date' | 'time'>('closed');
+  // The day chosen in the first step, waiting for the time step to complete it.
+  const [pendingDate, setPendingDate] = useState<Date | null>(null);
+  const open = step !== 'closed';
 
   return (
     <View style={styles.container}>
@@ -35,10 +44,14 @@ export function DateField({
       <View style={styles.controlRow}>
         <Pressable
           accessibilityRole="button"
-          onPress={() => setOpen(true)}
+          onPress={() => setStep('date')}
           style={[styles.control, !!error && styles.controlError]}>
           <Text style={value ? styles.value : styles.placeholder}>
-            {value ? formatDateInput(value) : placeholder}
+            {value
+              ? withTime
+                ? formatDateTimeInput(value)
+                : formatDateInput(value)
+              : placeholder}
           </Text>
         </Pressable>
         {clearable && value ? (
@@ -55,14 +68,47 @@ export function DateField({
 
       {open ? (
         <DateTimePicker
-          value={value ?? new Date()}
-          mode="date"
+          value={(step === 'time' ? pendingDate : value) ?? new Date()}
+          mode={step === 'time' ? 'time' : 'date'}
+          is24Hour
           display="default"
           onChange={(event, selected) => {
-            setOpen(false);
-            if (event.type === 'set' && selected) {
-              onChange(selected);
+            if (event.type !== 'set' || !selected) {
+              setStep('closed');
+              setPendingDate(null);
+              return;
             }
+            if (step === 'date' && withTime) {
+              // Carry the previously chosen time over, so reopening the field
+              // to change only the day does not reset it.
+              const base = value ?? new Date();
+              const combined = new Date(selected);
+              combined.setHours(
+                base.getHours(),
+                base.getMinutes(),
+                base.getSeconds(),
+                0,
+              );
+              setPendingDate(combined);
+              setStep('time');
+              return;
+            }
+            if (step === 'time') {
+              const day = pendingDate ?? value ?? new Date();
+              const combined = new Date(day);
+              combined.setHours(
+                selected.getHours(),
+                selected.getMinutes(),
+                0,
+                0,
+              );
+              setStep('closed');
+              setPendingDate(null);
+              onChange(combined);
+              return;
+            }
+            setStep('closed');
+            onChange(selected);
           }}
         />
       ) : null}

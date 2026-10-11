@@ -31,7 +31,11 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultStartAddress: '',
   defaultWaybillType: WaybillType.WithTransportation,
-  defaultTransId: 0,
+  // 1 = საავტომობილო in the rs.ge transport type dictionary. A waybill of type
+  // "ტრანსპორტირებით" needs a real transport type; leaving this at 0 showed
+  // "ტრანსპორტირების გარეშე" on a form that is transporting something, and
+  // dropped the driver and vehicle fields from the saved document.
+  defaultTransId: 1,
   defaultTransText: '',
   defaultTransportCostPayer: TransportCostPayer.Seller,
   defaultDriverName: '',

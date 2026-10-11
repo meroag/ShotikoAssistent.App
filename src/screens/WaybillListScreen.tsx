@@ -29,18 +29,9 @@ import type {ScreenProps} from '../navigation';
 import {CachedBuyer, learnFromWaybills, searchBuyers} from '../storage/catalog';
 import {colors, radius, spacing, typography} from '../theme';
 
-/** Which rs.ge date the range filter applies to. */
-type DateBasis = 'create' | 'begin';
-
-const DATE_BASIS_LABELS: Record<DateBasis, string> = {
-  create: 'შექმნის თარიღი',
-  begin: 'ტრანსპორტირების თარიღი',
-};
-
 interface Filters {
   from: Date;
   to: Date;
-  basis: DateBasis;
   buyerTin: string;
   buyerLabel: string;
 }
@@ -51,15 +42,18 @@ function daysAgo(days: number): Date {
   return startOfDay(date);
 }
 
+/**
+ * The range always applies to the transportation date.
+ *
+ * `get_waybills` also takes `create_date_s`/`create_date_e`, but rs.ge answers
+ * every such call with an empty register — even for a window wide enough to
+ * cover rows whose `CREATE_DATE` it returns itself. Only `begin_date` filters,
+ * so that is the only basis offered.
+ */
 function toRsFilter(filters: Filters): WaybillFilter {
-  const from = startOfDay(filters.from);
-  const to = endOfDay(filters.to);
-  const dates: WaybillFilter =
-    filters.basis === 'create'
-      ? {createDateFrom: from, createDateTo: to}
-      : {beginDateFrom: from, beginDateTo: to};
   return {
-    ...dates,
+    beginDateFrom: startOfDay(filters.from),
+    beginDateTo: endOfDay(filters.to),
     buyerTin: filters.buyerTin.trim() || undefined,
   };
 }
@@ -84,7 +78,6 @@ export function WaybillListScreen({navigation}: ScreenProps<'WaybillList'>) {
     (): Filters => ({
       from: daysAgo(settings.defaultListRangeDays),
       to: new Date(),
-      basis: 'create',
       buyerTin: '',
       buyerLabel: '',
     }),
@@ -211,7 +204,7 @@ export function WaybillListScreen({navigation}: ScreenProps<'WaybillList'>) {
               {formatDateInput(applied.from)} – {formatDateInput(applied.to)}
             </Text>
             <Text style={styles.filterSummarySubtitle} numberOfLines={1}>
-              {DATE_BASIS_LABELS[applied.basis]}
+              ტრანსპორტირების თარიღი
               {applied.buyerLabel ? ` · ${applied.buyerLabel}` : ''}
             </Text>
           </View>
@@ -266,28 +259,6 @@ export function WaybillListScreen({navigation}: ScreenProps<'WaybillList'>) {
                   }
                 />
               </View>
-            </View>
-
-            <View style={styles.basisRow}>
-              {(Object.keys(DATE_BASIS_LABELS) as DateBasis[]).map(basis => {
-                const active = draft.basis === basis;
-                return (
-                  <Pressable
-                    key={basis}
-                    accessibilityRole="button"
-                    accessibilityState={{selected: active}}
-                    onPress={() => setDraft(current => ({...current, basis}))}
-                    style={[styles.basis, active && styles.basisActive]}>
-                    <Text
-                      style={[
-                        styles.basisText,
-                        active && styles.basisTextActive,
-                      ]}>
-                      {DATE_BASIS_LABELS[basis]}
-                    </Text>
-                  </Pressable>
-                );
-              })}
             </View>
 
             <Autocomplete<CachedBuyer>
@@ -491,23 +462,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceMuted,
   },
   presetText: {...typography.caption, color: colors.text, fontWeight: '600'},
-  dateRow: {flexDirection: 'row', gap: spacing.md},
+  dateRow: {flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md},
   dateCell: {flex: 1},
-  basisRow: {flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md},
-  basis: {
-    flex: 1,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-  },
-  basisActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  basisText: {...typography.caption, color: colors.textMuted},
-  basisTextActive: {color: colors.primaryDark, fontWeight: '700'},
   filterActions: {flexDirection: 'row', gap: spacing.md},
   filterButton: {flex: 1},
 

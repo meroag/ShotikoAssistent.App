@@ -87,13 +87,30 @@ interface FormState {
   transportCost: string;
   transportCostPayer: TransportCostPayer;
 
+  /**
+   * One date carries both `BEGIN_DATE` and `DELIVERY_DATE`: goods on this
+   * route leave and arrive the same day, and keeping two fields in step was
+   * the single most error-prone part of the form.
+   */
   beginDate: Date;
-  deliveryDate: Date | null;
   comment: string;
 
   goods: GoodsDraft[];
   /** Existing lines the user removed; sent with STATUS -1 on save. */
   removedGoods: WaybillGoodsInput[];
+}
+
+/**
+ * Default transportation start. rs.ge rejects a waybill activated with a start
+ * time already in the past, so the default leaves a little room to fill the
+ * form in.
+ */
+const ACTIVATION_LEAD_MINUTES = 10;
+
+function defaultBeginDate(): Date {
+  const date = new Date();
+  date.setMinutes(date.getMinutes() + ACTIVATION_LEAD_MINUTES, 0, 0);
+  return date;
 }
 
 let goodsKeySeed = 0;
@@ -152,13 +169,11 @@ export function WaybillFormScreen({
     driverIsGeorgian: true,
     transportCost: '',
     transportCostPayer: settings.defaultTransportCostPayer,
-    beginDate: new Date(),
-    deliveryDate: null,
+    beginDate: defaultBeginDate(),
     comment: '',
     goods: [emptyGoods()],
     removedGoods: [],
   }));
-  const [activateOnSave, setActivateOnSave] = useState(false);
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,8 +218,7 @@ export function WaybillFormScreen({
           driverIsGeorgian: waybill.checkDriverTin,
           transportCost: waybill.transportCost ? String(waybill.transportCost) : '',
           transportCostPayer: waybill.transportCostPayer,
-          beginDate: parseRsDate(waybill.beginDate) ?? new Date(),
-          deliveryDate: parseRsDate(waybill.deliveryDate),
+          beginDate: parseRsDate(waybill.beginDate) ?? defaultBeginDate(),
           comment: waybill.comment,
           goods:
             waybill.goods.length > 0
@@ -321,6 +335,23 @@ export function WaybillFormScreen({
     if (form.transId === TRANS_ID_OTHER && !form.transText.trim()) {
       return 'ტრანსპორტის ტიპი „სხვა“-ს შემთხვევაში აღწერა სავალდებულოა.';
     }
+    // rs.ge answers -1012 ("მძღოლის მითითება აუცილებელია") for any waybill
+    // that has a transport type but no driver, so catch it here rather than
+    // letting the user meet the code after a round trip.
+    if (form.transId) {
+      if (!form.driverName.trim()) {
+        return 'ტრანსპორტირების ტიპის ზედნადებზე მძღოლის სახელი სავალდებულოა.';
+      }
+      if (!form.driverTin.trim()) {
+        return 'ტრანსპორტირების ტიპის ზედნადებზე მძღოლის პირადი ნომერი სავალდებულოა.';
+      }
+      if (
+        form.driverIsGeorgian &&
+        !/^\d{9,11}$/.test(form.driverTin.trim())
+      ) {
+        return 'მძღოლის პირადი ნომერი უნდა შედგებოდეს 9-11 ციფრისგან.';
+      }
+    }
     const filled = form.goods.filter(line => line.name.trim());
     if (filled.length === 0) {
       return 'დაამატეთ სულ მცირე ერთი პროდუქცია.';
@@ -398,7 +429,8 @@ export function WaybillFormScreen({
         receptionInfo: '',
         receiverInfo: '',
         beginDate: form.beginDate,
-        deliveryDate: form.deliveryDate,
+        // One field drives both dates; see `FormState.beginDate`.
+        deliveryDate: form.beginDate,
         parentId: 0,
         sellerUnId,
         goods,
@@ -407,9 +439,19 @@ export function WaybillFormScreen({
       const result = await client.saveWaybill(input);
 
       // Activation is a separate call: save_waybill only stores the document.
+      // It always runs — a waybill that is merely saved has no number and no
+      // legal effect, which is never what the user meant by "save".
       let activatedNumber: string | null = null;
-      if (activateOnSave && form.status === WaybillStatus.Saved) {
-        activatedNumber = await client.sendWaybill(result.id);
+      let activationError: string | null = null;
+      if (form.status === WaybillStatus.Saved) {
+        try {
+          activatedNumber = await client.sendWaybill(result.id);
+        } catch (err) {
+          // The document is already stored, so this must not read as a total
+          // failure: report it as saved-but-not-activated and let the user
+          // reopen it and retry.
+          activationError = describe(err);
+        }
       }
 
       await rememberUsage({
@@ -421,8 +463,14 @@ export function WaybillFormScreen({
       });
 
       Alert.alert(
-        isEdit ? 'ზედნადები განახლდა' : 'ზედნადები შეიქმნა',
-        activatedNumber
+        activationError
+          ? 'ზედნადები შენახულია, მაგრამ არ გააქტიურდა'
+          : isEdit
+          ? 'ზედნადები განახლდა'
+          : 'ზედნადები შეიქმნა',
+        activationError
+          ? `${activationError}\n\nზედნადების ID: ${result.id}`
+          : activatedNumber
           ? `ზედნადები გააქტიურდა. ნომერი: ${activatedNumber}`
           : `ზედნადების ID: ${result.id}`,
         [{text: 'კარგი', onPress: () => navigation.goBack()}],
@@ -441,7 +489,7 @@ export function WaybillFormScreen({
     isEdit,
     waybillId,
     needsBuyer,
-    activateOnSave,
+
     navigation,
     describe,
   ]);
@@ -527,17 +575,11 @@ export function WaybillFormScreen({
           />
 
           <DateField
-            label="ტრანსპორტირების დაწყება"
+            label="ტრანსპორტირებისა და მიწოდების დრო"
             required
+            withTime
             value={form.beginDate}
             onChange={date => date && patch({beginDate: date})}
-          />
-
-          <DateField
-            label="მიწოდების თარიღი"
-            value={form.deliveryDate}
-            clearable
-            onChange={date => patch({deliveryDate: date})}
           />
         </Card>
 
@@ -735,20 +777,10 @@ export function WaybillFormScreen({
           />
 
           {!isEdit || form.status === WaybillStatus.Saved ? (
-            <View style={styles.switchRow}>
-              <View style={styles.switchText}>
-                <Text style={styles.switchLabel}>შენახვისთანავე გააქტიურება</Text>
-                <Text style={styles.switchHint}>
-                  გააქტიურებული ზედნადები იღებს ნომერს და ძალაში შედის.
-                </Text>
-              </View>
-              <Switch
-                value={activateOnSave}
-                disabled={readOnly}
-                onValueChange={setActivateOnSave}
-                trackColor={{true: colors.primary, false: colors.borderStrong}}
-              />
-            </View>
+            <Text style={styles.activationHint}>
+              შენახვისთანავე ზედნადები გააქტიურდება, იღებს ნომერს და ძალაში
+              შედის.
+            </Text>
           ) : null}
         </Card>
 
@@ -947,9 +979,13 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginBottom: spacing.md,
   },
-  switchText: {flexShrink: 1},
   switchLabel: {...typography.body, color: colors.text},
   switchHint: {...typography.caption, color: colors.textMuted},
+  activationHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+  },
 
   tinRow: {flexDirection: 'row', alignItems: 'flex-end', gap: spacing.sm},
   tinField: {flex: 1, marginBottom: 0},

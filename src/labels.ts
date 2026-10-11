@@ -82,3 +82,11 @@ export function formatDateInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()}`;
 }
+
+/** Same as `formatDateInput` but with the time, for fields that carry both. */
+export function formatDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${formatDateInput(date)} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+}

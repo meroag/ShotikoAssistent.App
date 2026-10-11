@@ -342,3 +342,57 @@ describe('RsClient', () => {
     });
   });
 });
+
+describe('getWaybillGoodsList', () => {
+  // Trimmed from a real services.rs.ge response: the goods fields sit directly
+  // on <WAYBILL>, there is no <GOODS_LIST>, and the buyer is TIN/NAME.
+  const flattened =
+    '<get_waybill_goods_listResponse xmlns="http://tempuri.org/">' +
+    '<get_waybill_goods_listResult><WAYBILL_LIST>' +
+    '<WAYBILL><TYPE>3</TYPE><BEGIN_DATE>2026-08-27T14:50:59</BEGIN_DATE>' +
+    '<TIN>206322102</TIN><NAME>სატესტო კოდი1</NAME>' +
+    '<START_ADDRESS>თბილისი</START_ADDRESS><END_ADDRESS>ბათუმი</END_ADDRESS>' +
+    '<FULL_AMOUNT>1000</FULL_AMOUNT><STATUS>2</STATUS>' +
+    '<W_NAME>მაისური მამაკაცის (XXL)</W_NAME><UNIT_ID>1</UNIT_ID>' +
+    '<QUANTITY>2</QUANTITY><PRICE>500</PRICE><AMOUNT>1000</AMOUNT>' +
+    '<BAR_CODE>000034</BAR_CODE><A_ID>0</A_ID><VAT_TYPE>0</VAT_TYPE>' +
+    '<ID>1043736449</ID></WAYBILL>' +
+    '</WAYBILL_LIST></get_waybill_goods_listResult>' +
+    '</get_waybill_goods_listResponse>';
+
+  it('reads the buyer from TIN/NAME and the goods line off the waybill', async () => {
+    mockFetch(soapResponse(flattened));
+
+    const [waybill] = await client.getWaybillGoodsList({});
+
+    expect(waybill.id).toBe(1043736449);
+    expect(waybill.buyerTin).toBe('206322102');
+    expect(waybill.buyerName).toBe('სატესტო კოდი1');
+    expect(waybill.goods).toHaveLength(1);
+    expect(waybill.goods[0]).toMatchObject({
+      // The row's ID belongs to the waybill, not to the goods line.
+      id: 0,
+      name: 'მაისური მამაკაცის (XXL)',
+      unitId: '1',
+      quantity: 2,
+      price: 500,
+      barCode: '000034',
+      vatType: VatType.Standard,
+    });
+  });
+
+  it('yields no goods for a row that carries no line', async () => {
+    mockFetch(
+      soapResponse(
+        flattened.replace(
+          '<W_NAME>მაისური მამაკაცის (XXL)</W_NAME>',
+          '',
+        ),
+      ),
+    );
+
+    const [waybill] = await client.getWaybillGoodsList({});
+
+    expect(waybill.goods).toEqual([]);
+  });
+});

@@ -102,6 +102,25 @@ function mapWaybill(raw: XmlNode): Waybill {
   };
 }
 
+/**
+ * `get_waybill_goods_list` answers with a different shape to the register: it
+ * returns one `<WAYBILL>` per goods line, with the line's fields flattened
+ * onto the waybill element instead of nested under `<GOODS_LIST>`, and names
+ * the buyer `TIN`/`NAME` rather than `BUYER_TIN`/`BUYER_NAME`. Read through
+ * `mapWaybill` alone every row comes back with no buyer and no goods, which
+ * left the autocomplete catalogue empty however often the user synced.
+ */
+function mapGoodsListRow(raw: XmlNode): Waybill {
+  const line = mapGoods(raw);
+  return {
+    ...mapWaybill(raw),
+    buyerTin: text(raw.TIN),
+    buyerName: text(raw.NAME),
+    // `ID` on these rows is the waybill's; the line itself has no id here.
+    goods: line.name ? [{...line, id: 0}] : [],
+  };
+}
+
 function mapDictionary(container: unknown, itemKey: string): RsDictionaryItem[] {
   const wrapper = node(container);
   if (!wrapper) {
@@ -250,7 +269,7 @@ export class RsClient {
   async getWaybillGoodsList(filter: WaybillFilter = {}): Promise<Waybill[]> {
     const {body} = await this.call('get_waybill_goods_list', filterParams(filter));
     const list = node(node(body.get_waybill_goods_listResult)?.WAYBILL_LIST);
-    return asArray(list?.WAYBILL).map(item => mapWaybill(item as XmlNode));
+    return asArray(list?.WAYBILL).map(item => mapGoodsListRow(item as XmlNode));
   }
 
   async getWaybill(id: number): Promise<Waybill> {
